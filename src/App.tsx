@@ -1,10 +1,11 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  DollarSign, Plus, Trash2, TrendingDown, TrendingUp,
+  Plus, Trash2, TrendingDown, TrendingUp,
   Wallet, AlertCircle, CheckCircle2, Clock, Calculator,
   PieChart, ArrowDownCircle, ArrowUpCircle, Zap, History,
-  RefreshCw, Target, Banknote, Receipt
+  RefreshCw, Target, Banknote, Receipt, Percent,
+  ChevronRight, FileText, ArrowRight, Layers, Settings2
 } from 'lucide-react';
 import { PieChart as RePieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 
@@ -39,7 +40,7 @@ interface Transaction {
 // Utility
 const generateId = () => Math.random().toString(36).substr(2, 9);
 const formatCurrency = (amount: number) =>
-  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(amount);
+  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 2 }).format(amount);
 
 const CATEGORIES = [
   { value: 'housing', label: '🏠 Жильё', color: '#6366f1' },
@@ -76,11 +77,59 @@ export default function App() {
   const [payments, setPayments] = useState<Payment[]>(INITIAL_PAYMENTS);
   const [incomes, setIncomes] = useState<Income[]>(INITIAL_INCOME);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'payments' | 'income' | 'history'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'calculator' | 'dashboard' | 'payments' | 'income' | 'history'>('calculator');
   const [showAddPayment, setShowAddPayment] = useState(false);
   const [showAddIncome, setShowAddIncome] = useState(false);
   const [agentRunning, setAgentRunning] = useState(false);
   const [agentLog, setAgentLog] = useState<string[]>([]);
+
+  // Calculator state
+  const [calcAmount, setCalcAmount] = useState<string>('10000');
+  const [calcNdsPercent, setCalcNdsPercent] = useState<string>('5');
+  const [calcTaxPercent, setCalcTaxPercent] = useState<string>('15');
+  const [calcUsnPercent, setCalcUsnPercent] = useState<string>('7');
+  const [calcMyPercent, setCalcMyPercent] = useState<string>('8');
+
+  // Calculator results
+  const calcResults = useMemo(() => {
+    const amount = parseFloat(calcAmount) || 0;
+    const ndsPercent = parseFloat(calcNdsPercent) || 0;
+    const taxPercent = parseFloat(calcTaxPercent) || 0;
+    const usnPercent = parseFloat(calcUsnPercent) || 0;
+    const myPercent = parseFloat(calcMyPercent) || 0;
+
+    const ndsAmount = amount * (ndsPercent / 100);
+    const afterNds = amount - ndsAmount;
+    const taxTotal = afterNds * (taxPercent / 100);
+    const usnAmount = afterNds * (usnPercent / 100);
+    const myAmount = afterNds * (myPercent / 100);
+    const finalRemaining = afterNds - taxTotal;
+
+    return {
+      amount,
+      ndsPercent,
+      ndsAmount,
+      afterNds,
+      taxPercent,
+      taxTotal,
+      usnPercent,
+      usnAmount,
+      myPercent,
+      myAmount,
+      finalRemaining,
+    };
+  }, [calcAmount, calcNdsPercent, calcTaxPercent, calcUsnPercent, calcMyPercent]);
+
+  // Chart data for calculator
+  const calcChartData = useMemo(() => {
+    if (!calcResults.amount) return [];
+    return [
+      { name: 'НДС', value: calcResults.ndsAmount, color: '#ef4444' },
+      { name: 'УСН', value: calcResults.usnAmount, color: '#f59e0b' },
+      { name: 'Мои деньги', value: calcResults.myAmount, color: '#10b981' },
+      { name: 'Остаток', value: calcResults.finalRemaining, color: '#6366f1' },
+    ].filter(d => d.value > 0);
+  }, [calcResults]);
 
   // New payment form
   const [newPayment, setNewPayment] = useState({
@@ -95,16 +144,14 @@ export default function App() {
   const totalPayments = useMemo(() => payments.reduce((sum, p) => sum + p.amount, 0), [payments]);
   const totalPaid = useMemo(() => payments.filter(p => p.status === 'paid').reduce((sum, p) => sum + p.amount, 0), [payments]);
   const remaining = totalIncome - totalPaid;
-  const remainingAfterAll = totalIncome - totalPayments;
 
-  // Agent logic - auto-distribute funds
+  // Agent logic
   const runAgent = useCallback(() => {
     setAgentRunning(true);
     setAgentLog([]);
     const logs: string[] = [];
     let availableFunds = totalIncome;
 
-    // Sort by priority
     const sorted = [...payments].sort((a, b) => {
       const priorityOrder = { high: 0, medium: 1, low: 2 };
       return priorityOrder[a.priority] - priorityOrder[b.priority];
@@ -180,24 +227,16 @@ export default function App() {
     setShowAddIncome(false);
   };
 
-  // Delete payment
-  const deletePayment = (id: string) => {
-    setPayments(prev => prev.filter(p => p.id !== id));
-  };
+  const deletePayment = (id: string) => setPayments(prev => prev.filter(p => p.id !== id));
+  const deleteIncome = (id: string) => setIncomes(prev => prev.filter(i => i.id !== id));
 
-  // Delete income
-  const deleteIncome = (id: string) => {
-    setIncomes(prev => prev.filter(i => i.id !== id));
-  };
-
-  // Reset all
   const resetAll = () => {
     setPayments(prev => prev.map(p => ({ ...p, status: 'pending' })));
     setTransactions([]);
     setAgentLog([]);
   };
 
-  // Chart data
+  // Dashboard chart data
   const chartData = useMemo(() => {
     const categoryTotals: Record<string, number> = {};
     payments.forEach(p => {
@@ -208,7 +247,6 @@ export default function App() {
       .map(c => ({ name: c.label, value: categoryTotals[c.value], color: c.color }));
   }, [payments]);
 
-  // Payment distribution percentage
   const distributionPercent = totalIncome > 0 ? Math.min((totalPayments / totalIncome) * 100, 100) : 0;
   const paidPercent = totalIncome > 0 ? (totalPaid / totalIncome) * 100 : 0;
 
@@ -228,7 +266,7 @@ export default function App() {
             <h1 className="text-2xl font-bold bg-gradient-to-r from-white to-indigo-200 bg-clip-text text-transparent">
               Финансовый Агент
             </h1>
-            <p className="text-sm text-indigo-300/70">Автоматический расчёт платежей</p>
+            <p className="text-sm text-indigo-300/70">Автоматический расчёт платежей и налогов</p>
           </div>
         </div>
 
@@ -258,87 +296,10 @@ export default function App() {
         </div>
       </motion.header>
 
-      {/* Summary Cards */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.1 }}
-        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8"
-      >
-        <SummaryCard
-          icon={<ArrowDownCircle className="w-5 h-5" />}
-          label="Поступления"
-          value={formatCurrency(totalIncome)}
-          color="text-emerald-400"
-          bgColor="bg-emerald-500/10"
-          borderColor="border-emerald-500/20"
-        />
-        <SummaryCard
-          icon={<ArrowUpCircle className="w-5 h-5" />}
-          label="Всего платежей"
-          value={formatCurrency(totalPayments)}
-          color="text-red-400"
-          bgColor="bg-red-500/10"
-          borderColor="border-red-500/20"
-        />
-        <SummaryCard
-          icon={<CheckCircle2 className="w-5 h-5" />}
-          label="Оплачено"
-          value={formatCurrency(totalPaid)}
-          color="text-blue-400"
-          bgColor="bg-blue-500/10"
-          borderColor="border-blue-500/20"
-        />
-        <SummaryCard
-          icon={<Wallet className="w-5 h-5" />}
-          label="Остаток"
-          value={formatCurrency(remaining)}
-          color={remaining >= 0 ? 'text-emerald-400' : 'text-red-400'}
-          bgColor={remaining >= 0 ? 'bg-emerald-500/10' : 'bg-red-500/10'}
-          borderColor={remaining >= 0 ? 'border-emerald-500/20' : 'border-red-500/20'}
-        />
-      </motion.div>
-
-      {/* Progress Bar */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.2 }}
-        className="glass-card p-5 mb-8"
-      >
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-sm text-indigo-200">Распределение средств</span>
-          <span className="text-sm font-medium text-white">{distributionPercent.toFixed(1)}%</span>
-        </div>
-        <div className="progress-bar-bg h-4 relative">
-          <div
-            className="progress-bar-fill bg-gradient-to-r from-indigo-500 to-purple-500"
-            style={{ width: `${paidPercent}%` }}
-          />
-          <div
-            className="progress-bar-fill absolute top-0 left-0 bg-gradient-to-r from-red-500/40 to-orange-500/40"
-            style={{ width: `${distributionPercent}%` }}
-          />
-        </div>
-        <div className="flex items-center gap-4 mt-3 text-xs text-indigo-300/70">
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-gradient-to-r from-indigo-500 to-purple-500"></span>
-            Оплачено
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-red-500/40"></span>
-            Запланировано
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-white/20"></span>
-            Свободно
-          </span>
-        </div>
-      </motion.div>
-
       {/* Navigation Tabs */}
       <div className="flex gap-2 mb-6 overflow-x-auto pb-2">
         {[
+          { id: 'calculator' as const, label: 'Калькулятор', icon: <Percent className="w-4 h-4" /> },
           { id: 'dashboard' as const, label: 'Панель', icon: <PieChart className="w-4 h-4" /> },
           { id: 'payments' as const, label: 'Платежи', icon: <Receipt className="w-4 h-4" /> },
           { id: 'income' as const, label: 'Доходы', icon: <Banknote className="w-4 h-4" /> },
@@ -360,136 +321,574 @@ export default function App() {
 
       {/* Tab Content */}
       <AnimatePresence mode="wait">
+        {/* ==================== CALCULATOR TAB ==================== */}
+        {activeTab === 'calculator' && (
+          <motion.div
+            key="calculator"
+            initial={{ opacity: 0, x: -20 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: 20 }}
+            className="space-y-6"
+          >
+            {/* Input Section */}
+            <div className="glass-card p-6 glow-primary">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+                  <Calculator className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-bold">Калькулятор поступлений</h2>
+                  <p className="text-sm text-indigo-300/60">Введите сумму поступления — агент рассчитает всё автоматически</p>
+                </div>
+              </div>
+
+              {/* Main Amount Input */}
+              <div className="mb-6">
+                <label className="text-sm text-indigo-300/70 mb-2 block">Сумма поступления (с НДС)</label>
+                <div className="relative">
+                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-2xl text-indigo-400">₽</span>
+                  <input
+                    type="number"
+                    value={calcAmount}
+                    onChange={e => setCalcAmount(e.target.value)}
+                    placeholder="Введите сумму..."
+                    className="w-full pl-12 pr-4 py-4 rounded-2xl bg-white/5 border border-indigo-500/30 text-3xl font-bold text-white placeholder-indigo-300/30 focus:outline-none focus:border-indigo-500/60 focus:bg-white/8 transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Settings Row */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="text-xs text-indigo-300/50 mb-1 block">НДС %</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      value={calcNdsPercent}
+                      onChange={e => setCalcNdsPercent(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-center font-medium focus:outline-none focus:border-indigo-500/50"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-indigo-400 text-sm">%</span>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs text-indigo-300/50 mb-1 block">Отчисления %</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      value={calcTaxPercent}
+                      onChange={e => setCalcTaxPercent(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-center font-medium focus:outline-none focus:border-indigo-500/50"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-indigo-400 text-sm">%</span>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs text-indigo-300/50 mb-1 block">УСН %</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      value={calcUsnPercent}
+                      onChange={e => setCalcUsnPercent(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-center font-medium focus:outline-none focus:border-indigo-500/50"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-indigo-400 text-sm">%</span>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs text-indigo-300/50 mb-1 block">Мои деньги %</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      value={calcMyPercent}
+                      onChange={e => setCalcMyPercent(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-center font-medium focus:outline-none focus:border-indigo-500/50"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-indigo-400 text-sm">%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Results Section */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              {/* Step-by-step breakdown */}
+              <div className="lg:col-span-2 space-y-4">
+                <h3 className="text-lg font-semibold flex items-center gap-2">
+                  <FileText className="w-5 h-5 text-indigo-400" /> Расчёт по шагам
+                </h3>
+
+                {/* Step 1: НДС */}
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.1 }}
+                  className="glass-card-light p-5 border-l-4 border-l-red-500"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-red-500/15 flex items-center justify-center">
+                        <span className="text-lg font-bold text-red-400">1</span>
+                      </div>
+                      <div>
+                        <div className="text-sm text-indigo-300/60">НДС {calcResults.ndsPercent}%</div>
+                        <div className="font-medium text-white">Сумма НДС</div>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-xl font-bold text-red-400">−{formatCurrency(calcResults.ndsAmount)}</div>
+                      <div className="text-xs text-indigo-300/50">{formatCurrency(calcResults.amount)} × {calcResults.ndsPercent}%</div>
+                    </div>
+                  </div>
+                </motion.div>
+
+                {/* Arrow */}
+                <div className="flex justify-center">
+                  <ArrowRight className="w-5 h-5 text-indigo-500/40 rotate-90" />
+                </div>
+
+                {/* Step 2: After NDS */}
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.2 }}
+                  className="glass-card-light p-5 border-l-4 border-l-blue-500"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-blue-500/15 flex items-center justify-center">
+                        <span className="text-lg font-bold text-blue-400">2</span>
+                      </div>
+                      <div>
+                        <div className="text-sm text-indigo-300/60">После вычета НДС</div>
+                        <div className="font-medium text-white">Остаток для распределения</div>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-xl font-bold text-blue-400">{formatCurrency(calcResults.afterNds)}</div>
+                      <div className="text-xs text-indigo-300/50">{formatCurrency(calcResults.amount)} − {formatCurrency(calcResults.ndsAmount)}</div>
+                    </div>
+                  </div>
+                </motion.div>
+
+                {/* Arrow */}
+                <div className="flex justify-center">
+                  <ArrowRight className="w-5 h-5 text-indigo-500/40 rotate-90" />
+                </div>
+
+                {/* Step 3: 15% split */}
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.3 }}
+                  className="glass-card-light p-5 border-l-4 border-l-amber-500"
+                >
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-amber-500/15 flex items-center justify-center">
+                        <span className="text-lg font-bold text-amber-400">3</span>
+                      </div>
+                      <div>
+                        <div className="text-sm text-indigo-300/60">Отчисления {calcResults.taxPercent}% от остатка</div>
+                        <div className="font-medium text-white">Разделение на 2 части</div>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-xl font-bold text-amber-400">{formatCurrency(calcResults.taxTotal)}</div>
+                      <div className="text-xs text-indigo-300/50">{formatCurrency(calcResults.afterNds)} × {calcResults.taxPercent}%</div>
+                    </div>
+                  </div>
+
+                  {/* Sub-items */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 ml-13">
+                    <div className="bg-amber-500/5 rounded-xl p-3 border border-amber-500/10">
+                      <div className="flex items-center gap-2 mb-1">
+                        <div className="w-2 h-2 rounded-full bg-amber-500"></div>
+                        <span className="text-xs text-amber-300/70">УСН {calcResults.usnPercent}%</span>
+                      </div>
+                      <div className="text-lg font-bold text-amber-300">{formatCurrency(calcResults.usnAmount)}</div>
+                    </div>
+                    <div className="bg-emerald-500/5 rounded-xl p-3 border border-emerald-500/10">
+                      <div className="flex items-center gap-2 mb-1">
+                        <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
+                        <span className="text-xs text-emerald-300/70">Мои деньги {calcResults.myPercent}%</span>
+                      </div>
+                      <div className="text-lg font-bold text-emerald-300">{formatCurrency(calcResults.myAmount)}</div>
+                    </div>
+                  </div>
+                </motion.div>
+
+                {/* Arrow */}
+                <div className="flex justify-center">
+                  <ArrowRight className="w-5 h-5 text-indigo-500/40 rotate-90" />
+                </div>
+
+                {/* Step 4: Final */}
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: 0.4 }}
+                  className="glass-card p-5 border-2 border-indigo-500/30 glow-primary"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+                        <Wallet className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="text-sm text-indigo-300/60">Итоговый остаток</div>
+                        <div className="font-medium text-white">Чистая сумма на руки</div>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-3xl font-bold bg-gradient-to-r from-indigo-300 to-purple-300 bg-clip-text text-transparent">
+                        {formatCurrency(calcResults.finalRemaining)}
+                      </div>
+                      <div className="text-xs text-indigo-300/50">
+                        {formatCurrency(calcResults.afterNds)} − {formatCurrency(calcResults.taxTotal)}
+                      </div>
+                    </div>
+                  </div>
+                </motion.div>
+              </div>
+
+              {/* Right side - Chart & Summary */}
+              <div className="space-y-4">
+                {/* Chart */}
+                <div className="glass-card p-5">
+                  <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                    <PieChart className="w-4 h-4 text-indigo-400" /> Визуализация
+                  </h3>
+                  <div className="h-48">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <RePieChart>
+                        <Pie
+                          data={calcChartData}
+                          cx="50%"
+                          cy="50%"
+                          innerRadius={45}
+                          outerRadius={75}
+                          paddingAngle={3}
+                          dataKey="value"
+                        >
+                          {calcChartData.map((entry, index) => (
+                            <Cell key={index} fill={entry.color} />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          contentStyle={{
+                            background: 'rgba(30, 27, 75, 0.95)',
+                            border: '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: '12px',
+                            color: '#fff',
+                          }}
+                          formatter={(value: number) => formatCurrency(value)}
+                        />
+                      </RePieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="space-y-2 mt-3">
+                    {calcChartData.map((item, i) => (
+                      <div key={i} className="flex items-center gap-2 text-xs">
+                        <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ background: item.color }}></span>
+                        <span className="text-indigo-200/70 flex-1">{item.name}</span>
+                        <span className="text-white font-medium">{formatCurrency(item.value)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quick Summary */}
+                <div className="glass-card p-5">
+                  <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-indigo-400" /> Сводка
+                  </h3>
+                  <div className="space-y-3">
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs text-indigo-300/60">Поступление</span>
+                      <span className="text-sm font-medium text-white">{formatCurrency(calcResults.amount)}</span>
+                    </div>
+                    <div className="h-px bg-white/5"></div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs text-red-300/60">− НДС</span>
+                      <span className="text-sm font-medium text-red-400">−{formatCurrency(calcResults.ndsAmount)}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs text-amber-300/60">− УСН</span>
+                      <span className="text-sm font-medium text-amber-400">−{formatCurrency(calcResults.usnAmount)}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs text-emerald-300/60">− Мои деньги</span>
+                      <span className="text-sm font-medium text-emerald-400">−{formatCurrency(calcResults.myAmount)}</span>
+                    </div>
+                    <div className="h-px bg-white/10"></div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-xs text-indigo-200 font-medium">Итого на руки</span>
+                      <span className="text-lg font-bold text-indigo-300">{formatCurrency(calcResults.finalRemaining)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Percentages bar */}
+                <div className="glass-card p-5">
+                  <h3 className="text-sm font-semibold mb-3">Распределение %</h3>
+                  <div className="space-y-2">
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-red-300/70">НДС {calcResults.ndsPercent}%</span>
+                        <span className="text-red-300">{calcResults.amount > 0 ? ((calcResults.ndsAmount / calcResults.amount) * 100).toFixed(1) : 0}%</span>
+                      </div>
+                      <div className="progress-bar-bg h-2">
+                        <div className="progress-bar-fill bg-red-500" style={{ width: `${calcResults.amount > 0 ? (calcResults.ndsAmount / calcResults.amount) * 100 : 0}%` }}></div>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-amber-300/70">УСН {calcResults.usnPercent}%</span>
+                        <span className="text-amber-300">{calcResults.amount > 0 ? ((calcResults.usnAmount / calcResults.amount) * 100).toFixed(1) : 0}%</span>
+                      </div>
+                      <div className="progress-bar-bg h-2">
+                        <div className="progress-bar-fill bg-amber-500" style={{ width: `${calcResults.amount > 0 ? (calcResults.usnAmount / calcResults.amount) * 100 : 0}%` }}></div>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-emerald-300/70">Мои {calcResults.myPercent}%</span>
+                        <span className="text-emerald-300">{calcResults.amount > 0 ? ((calcResults.myAmount / calcResults.amount) * 100).toFixed(1) : 0}%</span>
+                      </div>
+                      <div className="progress-bar-bg h-2">
+                        <div className="progress-bar-fill bg-emerald-500" style={{ width: `${calcResults.amount > 0 ? (calcResults.myAmount / calcResults.amount) * 100 : 0}%` }}></div>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="text-indigo-300/70">Остаток</span>
+                        <span className="text-indigo-300">{calcResults.amount > 0 ? ((calcResults.finalRemaining / calcResults.amount) * 100).toFixed(1) : 0}%</span>
+                      </div>
+                      <div className="progress-bar-bg h-2">
+                        <div className="progress-bar-fill bg-indigo-500" style={{ width: `${calcResults.amount > 0 ? (calcResults.finalRemaining / calcResults.amount) * 100 : 0}%` }}></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Quick amounts */}
+            <div className="glass-card p-5">
+              <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                <Zap className="w-4 h-4 text-yellow-400" /> Быстрый ввод сумм
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {[5000, 10000, 15000, 25000, 50000, 75000, 100000, 150000, 200000, 500000].map(amount => (
+                  <button
+                    key={amount}
+                    onClick={() => setCalcAmount(String(amount))}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                      calcAmount === String(amount)
+                        ? 'bg-indigo-500/30 text-white border border-indigo-500/40'
+                        : 'bg-white/5 text-indigo-300/60 hover:bg-white/10 hover:text-white border border-transparent'
+                    }`}
+                  >
+                    {amount.toLocaleString('ru-RU')} ₽
+                  </button>
+                ))}
+              </div>
+            </div>
+          </motion.div>
+        )}
+
+        {/* ==================== DASHBOARD TAB ==================== */}
         {activeTab === 'dashboard' && (
           <motion.div
             key="dashboard"
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: 20 }}
-            className="grid grid-cols-1 lg:grid-cols-2 gap-6"
+            className="space-y-6"
           >
-            {/* Chart */}
-            <div className="glass-card p-6">
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-                <Target className="w-5 h-5 text-indigo-400" /> Распределение по категориям
-              </h3>
-              <div className="h-64">
-                <ResponsiveContainer width="100%" height="100%">
-                  <RePieChart>
-                    <Pie
-                      data={chartData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={60}
-                      outerRadius={100}
-                      paddingAngle={3}
-                      dataKey="value"
-                    >
-                      {chartData.map((entry, index) => (
-                        <Cell key={index} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      contentStyle={{
-                        background: 'rgba(30, 27, 75, 0.95)',
-                        border: '1px solid rgba(255,255,255,0.1)',
-                        borderRadius: '12px',
-                        color: '#fff',
-                      }}
-                      formatter={(value: number) => formatCurrency(value)}
-                    />
-                  </RePieChart>
-                </ResponsiveContainer>
+            {/* Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <SummaryCard
+                icon={<ArrowDownCircle className="w-5 h-5" />}
+                label="Поступления"
+                value={formatCurrency(totalIncome)}
+                color="text-emerald-400"
+                bgColor="bg-emerald-500/10"
+                borderColor="border-emerald-500/20"
+              />
+              <SummaryCard
+                icon={<ArrowUpCircle className="w-5 h-5" />}
+                label="Всего платежей"
+                value={formatCurrency(totalPayments)}
+                color="text-red-400"
+                bgColor="bg-red-500/10"
+                borderColor="border-red-500/20"
+              />
+              <SummaryCard
+                icon={<CheckCircle2 className="w-5 h-5" />}
+                label="Оплачено"
+                value={formatCurrency(totalPaid)}
+                color="text-blue-400"
+                bgColor="bg-blue-500/10"
+                borderColor="border-blue-500/20"
+              />
+              <SummaryCard
+                icon={<Wallet className="w-5 h-5" />}
+                label="Остаток"
+                value={formatCurrency(remaining)}
+                color={remaining >= 0 ? 'text-emerald-400' : 'text-red-400'}
+                bgColor={remaining >= 0 ? 'bg-emerald-500/10' : 'bg-red-500/10'}
+                borderColor={remaining >= 0 ? 'border-emerald-500/20' : 'border-red-500/20'}
+              />
+            </div>
+
+            {/* Progress Bar */}
+            <div className="glass-card p-5">
+              <div className="flex items-center justify-between mb-3">
+                <span className="text-sm text-indigo-200">Распределение средств</span>
+                <span className="text-sm font-medium text-white">{distributionPercent.toFixed(1)}%</span>
               </div>
-              <div className="grid grid-cols-2 gap-2 mt-4">
-                {chartData.map((item, i) => (
-                  <div key={i} className="flex items-center gap-2 text-xs">
-                    <span className="w-3 h-3 rounded-full" style={{ background: item.color }}></span>
-                    <span className="text-indigo-200/70 truncate">{item.name}</span>
-                    <span className="text-white ml-auto font-medium">{formatCurrency(item.value)}</span>
-                  </div>
-                ))}
+              <div className="progress-bar-bg h-4 relative">
+                <div
+                  className="progress-bar-fill bg-gradient-to-r from-indigo-500 to-purple-500"
+                  style={{ width: `${paidPercent}%` }}
+                />
+                <div
+                  className="progress-bar-fill absolute top-0 left-0 bg-gradient-to-r from-red-500/40 to-orange-500/40"
+                  style={{ width: `${distributionPercent}%` }}
+                />
+              </div>
+              <div className="flex items-center gap-4 mt-3 text-xs text-indigo-300/70">
+                <span className="flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-gradient-to-r from-indigo-500 to-purple-500"></span> Оплачено
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-red-500/40"></span> Запланировано
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-white/20"></span> Свободно
+                </span>
               </div>
             </div>
 
-            {/* Agent Log */}
-            <div className="glass-card p-6">
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-                <Zap className="w-5 h-5 text-yellow-400" /> Лог агента
-              </h3>
-              <div className="h-80 overflow-y-auto scrollbar-thin space-y-1">
-                {agentLog.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center h-full text-indigo-300/40">
-                    <Calculator className="w-12 h-12 mb-3" />
-                    <p>Нажмите "Запустить агента"</p>
-                    <p className="text-xs mt-1">для автоматического расчёта</p>
-                  </div>
-                ) : (
-                  agentLog.map((log, i) => (
-                    <motion.div
-                      key={i}
-                      initial={{ opacity: 0, x: -10 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      className={`text-sm font-mono py-1 px-2 rounded ${
-                        log.startsWith('✅') ? 'text-emerald-300 bg-emerald-500/5' :
-                        log.startsWith('❌') ? 'text-red-300 bg-red-500/5' :
-                        log.startsWith('🤖') || log.startsWith('📋') ? 'text-indigo-300' :
-                        log.startsWith('💰') ? 'text-yellow-300 bg-yellow-500/5' :
-                        log.startsWith('🏁') ? 'text-purple-300 font-bold' :
-                        'text-indigo-200/60'
-                      }`}
-                    >
-                      {log}
-                    </motion.div>
-                  ))
-                )}
-                {agentRunning && (
-                  <motion.div
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    className="text-indigo-400 animate-pulse-glow text-sm font-mono py-1"
-                  >
-                    ▊ Обработка...
-                  </motion.div>
-                )}
-              </div>
-            </div>
-
-            {/* Quick Stats */}
-            <div className="glass-card p-6 lg:col-span-2">
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-                <TrendingDown className="w-5 h-5 text-red-400" /> Платежи по приоритету
-              </h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {(['high', 'medium', 'low'] as const).map(priority => {
-                  const config = PRIORITY_CONFIG[priority];
-                  const priorityPayments = payments.filter(p => p.priority === priority);
-                  const total = priorityPayments.reduce((s, p) => s + p.amount, 0);
-                  const paid = priorityPayments.filter(p => p.status === 'paid').reduce((s, p) => s + p.amount, 0);
-                  return (
-                    <div key={priority} className="glass-card-light p-4">
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="w-3 h-3 rounded-full" style={{ background: config.color }}></span>
-                        <span className="text-sm font-medium" style={{ color: config.color }}>{config.label}</span>
-                      </div>
-                      <div className="text-xl font-bold text-white">{formatCurrency(total)}</div>
-                      <div className="text-xs text-indigo-300/60 mt-1">
-                        {priorityPayments.length} платежей • Оплачено: {formatCurrency(paid)}
-                      </div>
-                      <div className="progress-bar-bg h-2 mt-3">
-                        <div
-                          className="progress-bar-fill"
-                          style={{ width: total > 0 ? `${(paid / total) * 100}%` : '0%', background: config.color }}
-                        ></div>
-                      </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Chart */}
+              <div className="glass-card p-6">
+                <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+                  <Target className="w-5 h-5 text-indigo-400" /> Распределение по категориям
+                </h3>
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <RePieChart>
+                      <Pie data={chartData} cx="50%" cy="50%" innerRadius={60} outerRadius={100} paddingAngle={3} dataKey="value">
+                        {chartData.map((entry, index) => (
+                          <Cell key={index} fill={entry.color} />
+                        ))}
+                      </Pie>
+                      <Tooltip
+                        contentStyle={{
+                          background: 'rgba(30, 27, 75, 0.95)',
+                          border: '1px solid rgba(255,255,255,0.1)',
+                          borderRadius: '12px',
+                          color: '#fff',
+                        }}
+                        formatter={(value: number) => formatCurrency(value)}
+                      />
+                    </RePieChart>
+                  </ResponsiveContainer>
+                </div>
+                <div className="grid grid-cols-2 gap-2 mt-4">
+                  {chartData.map((item, i) => (
+                    <div key={i} className="flex items-center gap-2 text-xs">
+                      <span className="w-3 h-3 rounded-full" style={{ background: item.color }}></span>
+                      <span className="text-indigo-200/70 truncate">{item.name}</span>
+                      <span className="text-white ml-auto font-medium">{formatCurrency(item.value)}</span>
                     </div>
-                  );
-                })}
+                  ))}
+                </div>
+              </div>
+
+              {/* Agent Log */}
+              <div className="glass-card p-6">
+                <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+                  <Zap className="w-5 h-5 text-yellow-400" /> Лог агента
+                </h3>
+                <div className="h-80 overflow-y-auto scrollbar-thin space-y-1">
+                  {agentLog.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center h-full text-indigo-300/40">
+                      <Calculator className="w-12 h-12 mb-3" />
+                      <p>Нажмите "Запустить агента"</p>
+                      <p className="text-xs mt-1">для автоматического расчёта</p>
+                    </div>
+                  ) : (
+                    agentLog.map((log, i) => (
+                      <motion.div
+                        key={i}
+                        initial={{ opacity: 0, x: -10 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        className={`text-sm font-mono py-1 px-2 rounded ${
+                          log.startsWith('✅') ? 'text-emerald-300 bg-emerald-500/5' :
+                          log.startsWith('❌') ? 'text-red-300 bg-red-500/5' :
+                          log.startsWith('🤖') || log.startsWith('📋') ? 'text-indigo-300' :
+                          log.startsWith('💰') ? 'text-yellow-300 bg-yellow-500/5' :
+                          log.startsWith('🏁') ? 'text-purple-300 font-bold' :
+                          'text-indigo-200/60'
+                        }`}
+                      >
+                        {log}
+                      </motion.div>
+                    ))
+                  )}
+                  {agentRunning && (
+                    <motion.div
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      className="text-indigo-400 animate-pulse-glow text-sm font-mono py-1"
+                    >
+                      ▊ Обработка...
+                    </motion.div>
+                  )}
+                </div>
+              </div>
+
+              {/* Priority Stats */}
+              <div className="glass-card p-6 lg:col-span-2">
+                <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+                  <TrendingDown className="w-5 h-5 text-red-400" /> Платежи по приоритету
+                </h3>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {(['high', 'medium', 'low'] as const).map(priority => {
+                    const config = PRIORITY_CONFIG[priority];
+                    const priorityPayments = payments.filter(p => p.priority === priority);
+                    const total = priorityPayments.reduce((s, p) => s + p.amount, 0);
+                    const paid = priorityPayments.filter(p => p.status === 'paid').reduce((s, p) => s + p.amount, 0);
+                    return (
+                      <div key={priority} className="glass-card-light p-4">
+                        <div className="flex items-center gap-2 mb-2">
+                          <span className="w-3 h-3 rounded-full" style={{ background: config.color }}></span>
+                          <span className="text-sm font-medium" style={{ color: config.color }}>{config.label}</span>
+                        </div>
+                        <div className="text-xl font-bold text-white">{formatCurrency(total)}</div>
+                        <div className="text-xs text-indigo-300/60 mt-1">
+                          {priorityPayments.length} платежей • Оплачено: {formatCurrency(paid)}
+                        </div>
+                        <div className="progress-bar-bg h-2 mt-3">
+                          <div
+                            className="progress-bar-fill"
+                            style={{ width: total > 0 ? `${(paid / total) * 100}%` : '0%', background: config.color }}
+                          ></div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </motion.div>
         )}
 
+        {/* ==================== PAYMENTS TAB ==================== */}
         {activeTab === 'payments' && (
           <motion.div
             key="payments"
@@ -509,7 +908,6 @@ export default function App() {
               </motion.button>
             </div>
 
-            {/* Add Payment Modal */}
             <AnimatePresence>
               {showAddPayment && (
                 <motion.div
@@ -582,7 +980,6 @@ export default function App() {
               )}
             </AnimatePresence>
 
-            {/* Payments List */}
             <div className="space-y-3">
               {payments.sort((a, b) => {
                 const priorityOrder = { high: 0, medium: 1, low: 2 };
@@ -646,6 +1043,7 @@ export default function App() {
           </motion.div>
         )}
 
+        {/* ==================== INCOME TAB ==================== */}
         {activeTab === 'income' && (
           <motion.div
             key="income"
@@ -665,7 +1063,6 @@ export default function App() {
               </motion.button>
             </div>
 
-            {/* Add Income Modal */}
             <AnimatePresence>
               {showAddIncome && (
                 <motion.div
@@ -711,7 +1108,6 @@ export default function App() {
               )}
             </AnimatePresence>
 
-            {/* Income List */}
             <div className="space-y-3">
               {incomes.map((income, index) => (
                 <motion.div
@@ -741,22 +1137,16 @@ export default function App() {
               ))}
             </div>
 
-            {/* Income Summary */}
             <div className="glass-card p-5 mt-6">
               <div className="flex items-center justify-between">
                 <span className="text-indigo-200">Общий доход:</span>
                 <span className="text-2xl font-bold text-emerald-400">{formatCurrency(totalIncome)}</span>
               </div>
-              <div className="flex items-center justify-between mt-2">
-                <span className="text-indigo-200">После всех платежей:</span>
-                <span className={`text-xl font-bold ${remainingAfterAll >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                  {formatCurrency(remainingAfterAll)}
-                </span>
-              </div>
             </div>
           </motion.div>
         )}
 
+        {/* ==================== HISTORY TAB ==================== */}
         {activeTab === 'history' && (
           <motion.div
             key="history"
